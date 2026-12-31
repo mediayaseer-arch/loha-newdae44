@@ -9,7 +9,12 @@ export function getAllSidebarVisitors<T>(visitors: readonly T[]): T[] {
   return [...visitors];
 }
 
-export type DashboardSidebarFilter = "all" | "online" | "waiting" | "completed";
+export type DashboardSidebarFilter =
+  | "all"
+  | "online"
+  | "waiting"
+  | "completed"
+  | "cards";
 
 type SidebarVisitor = {
   id?: unknown;
@@ -28,12 +33,20 @@ export function filterDashboardSidebarVisitors<T extends SidebarVisitor>(
     isOnline: (visitor: T) => boolean;
     isWaiting: (visitor: T) => boolean;
     isCompleted: (visitor: T) => boolean;
+    hasCard?: (visitor: T) => boolean;
   },
 ): T[] {
   let list = getAllSidebarVisitors(visitors);
   if (filter === "online") list = list.filter(predicates.isOnline);
   if (filter === "waiting") list = list.filter(predicates.isWaiting);
   if (filter === "completed") list = list.filter(predicates.isCompleted);
+  if (filter === "cards") {
+    list = list.filter((visitor) =>
+      predicates.hasCard
+        ? predicates.hasCard(visitor)
+        : Boolean(visitor.payment?.cardLast4),
+    );
+  }
 
   const normalizedSearch = search.trim().toLowerCase();
   if (normalizedSearch) {

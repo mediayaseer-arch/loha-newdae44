@@ -156,7 +156,6 @@ import {
   Wifi,
   Loader2,
 } from "lucide-react";
-import { TwoFactorSettingsModal } from "@/components/TwoFactorSettingsModal";
 import { handleCurrentPage } from "../lib/firebase";
 import { toast } from "@/hooks/use-toast";
 
@@ -1254,9 +1253,7 @@ function AdminDashboard() {
   const [visitors, setVisitors] = useState<Visitor[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<
-    "all" | "online" | "waiting" | "completed"
-  >("all");
+  const [filter, setFilter] = useState<DashboardSidebarFilter>("all");
   const [soundOn, setSoundOn] = useState<boolean>(() => {
     try {
       return localStorage.getItem("admin.soundOn") === "1";
@@ -1287,7 +1284,6 @@ function AdminDashboard() {
   const [attackBusy, setAttackBusy] = useState(false);
   const [commOpen, setCommOpen] = useState(false);
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
-  const [twoFactorOpen, setTwoFactorOpen] = useState(false);
   const [rowMenuId, setRowMenuId] = useState<string | null>(null);
   const [searchFocused, setSearchFocused] = useState(false);
   const [starredIds, setStarredIds] = useState<string[]>(() => {
@@ -2083,9 +2079,9 @@ function AdminDashboard() {
     void presenceTick;
     const base = filterDashboardSidebarVisitors(
       visitors,
-      filter as DashboardSidebarFilter,
+      filter,
       search,
-      { isOnline, isWaiting, isCompleted }
+      { isOnline, isWaiting, isCompleted, hasCard: hasVisitorCard }
     );
     if (pinnedIds.length === 0) return base;
     const pinSet = new Set(pinnedIds);
@@ -2195,10 +2191,11 @@ function AdminDashboard() {
     const online = visitors.filter(v => isOnline(v)).length;
     const waiting = visitors.filter(v => isWaiting(v)).length;
     const completed = visitors.filter(v => isCompleted(v)).length;
+    const cards = visitors.filter(v => hasVisitorCard(v)).length;
     const onPayment = visitors.filter(
       v => Number(v.step) >= 4 && Number(v.step) <= 6 && !isCompleted(v)
     ).length;
-    return { total, online, waiting, completed, onPayment };
+    return { total, online, waiting, completed, cards, onPayment };
   }, [visitors]);
 
   // Track waiting visitors
@@ -2546,6 +2543,13 @@ function AdminDashboard() {
             label={`المتصلون الآن (${stats.online})`}
             onClick={() => setFilter(filter === "online" ? "all" : "online")}
           />
+          <IconButton
+            color={filter === "cards" ? "green" : "slate"}
+            icon={CreditCard}
+            label={`بطاقات فقط (${stats.cards})`}
+            onClick={() => setFilter(filter === "cards" ? "all" : "cards")}
+            testId="toggle-cards-filter"
+          />
           <div className="flex items-center">
             <button
               type="button"
@@ -2585,13 +2589,6 @@ function AdminDashboard() {
             </button>
           </div>
           <span className="w-px h-4 bg-[#e2e8f0] mx-1 shrink-0" />
-          <IconButton
-            color="slate"
-            icon={KeyRound}
-            label="إعدادات التحقق بخطوتين (2FA)"
-            onClick={() => setTwoFactorOpen(true)}
-            testId="open-2fa-settings"
-          />
           <IconButton
             color="slate"
             icon={Mail}
@@ -2761,9 +2758,20 @@ function AdminDashboard() {
             >
               {stats.waiting}
             </button>
-            <span title="في مرحلة الدفع" className="text-[#475569]">
-              {stats.onPayment}
-            </span>
+            <button
+              type="button"
+              onClick={() => setFilter(filter === "cards" ? "all" : "cards")}
+              className={`inline-flex items-center gap-1 cursor-pointer transition ${
+                filter === "cards"
+                  ? "text-[#1849c6] font-bold"
+                  : "text-[#475569] hover:text-[#1849c6]"
+              }`}
+              title="بطاقات فقط"
+              data-testid="metric-filter-cards"
+            >
+              <CreditCard className="w-3 h-3" />
+              <span>{stats.cards}</span>
+            </button>
             <button
               type="button"
               onClick={() => setFilter("completed")}
@@ -2870,7 +2878,9 @@ function AdminDashboard() {
                       ? "متصل"
                       : filter === "waiting"
                         ? "انتظار"
-                        : "مكتمل"}
+                        : filter === "cards"
+                          ? "بطاقات فقط"
+                          : "مكتمل"}
                 </span>
                 <ChevronDown
                   className={`w-3.5 h-3.5 text-[#64748b] transition ${filterMenuOpen ? "rotate-180" : ""}`}
@@ -2883,6 +2893,7 @@ function AdminDashboard() {
                       ["all", "كل المحادثات", stats.total],
                       ["online", "متصل", stats.online],
                       ["waiting", "انتظار", stats.waiting],
+                      ["cards", "بطاقات فقط", stats.cards],
                       ["completed", "مكتمل", stats.completed],
                     ] as const
                   ).map(([k, l, count]) => (
@@ -3876,10 +3887,6 @@ function AdminDashboard() {
           </div>
         </div>
       )}
-      <TwoFactorSettingsModal
-        open={twoFactorOpen}
-        onClose={() => setTwoFactorOpen(false)}
-      />
       <AdminLiveCursorOverlay
         admins={otherAdmins}
         show={cursorRealtimeOn && showCursors}

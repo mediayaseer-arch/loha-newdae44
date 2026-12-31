@@ -9,22 +9,7 @@ import {
   ADMIN_BLOCKED_CARDS_SETTINGS_ID,
   ADMIN_CURSORS_SETTINGS_ID,
   ADMIN_SECURITY_SETTINGS_ID,
-  buildOtpAuthUri,
-  buildQrCodeDataUrl,
-  consumeRecoveryCode,
-  decryptTwoFactorSecret,
-  encryptTwoFactorSecret,
-  generateEmailOtp,
-  generateRecoveryCodes,
-  generateTotpSecret,
-  getTwoFactorSettingsId,
-  isPendingSetupFresh,
   isProtectedAdminSettingId,
-  maskEmailAddress,
-  newChallengeId,
-  type StoredTwoFactorRecord,
-  verifyEmailOtp,
-  verifyTotpCode,
 } from "./two-factor";
 
 const BINCODES_API_KEY = process.env.BINCODES_API_KEY?.trim();
@@ -483,13 +468,9 @@ export function registerRoutes(
   }
 
   const ADMIN_SESSION_AUDIENCE = "diriyah-admin-session";
-  const ADMIN_2FA_AUDIENCE = "diriyah-admin-2fa-challenge";
   const ADMIN_SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
-  const ADMIN_2FA_CHALLENGE_TTL_SECONDS = 60 * 10; // 10 minutes
   const MAX_LOGIN_ATTEMPTS_PER_WINDOW = 10;
   const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-  const MAX_2FA_ATTEMPTS_PER_CHALLENGE = 5;
-  const MAX_2FA_IP_ATTEMPTS_PER_WINDOW = 15;
   let ephemeralRuntimeSecret: string | null = null;
 
   function getEphemeralRuntimeSecret(): string {
@@ -500,14 +481,6 @@ export function registerRoutes(
   }
 
   const loginRateLimits = new Map<string, { count: number; resetAt: number }>();
-  const twoFactorChallenges = new Map<
-    string,
-    { failedAttempts: number; consumed: boolean; expiresAt: number }
-  >();
-  const twoFactorIpLimits = new Map<
-    string,
-    { failedAttempts: number; resetAt: number }
-  >();
 
   function getClientIp(req: any): string {
     const forwarded = req.headers?.["x-forwarded-for"];
@@ -526,12 +499,6 @@ export function registerRoutes(
     loginRateLimits.forEach((entry, key) => {
       if (entry.resetAt <= now) loginRateLimits.delete(key);
     });
-    twoFactorChallenges.forEach((entry, key) => {
-      if (entry.expiresAt <= now) twoFactorChallenges.delete(key);
-    });
-    twoFactorIpLimits.forEach((entry, key) => {
-      if (entry.resetAt <= now) twoFactorIpLimits.delete(key);
-    });
   }
 
   function getAdminSessionSecret() {
@@ -542,17 +509,6 @@ export function registerRoutes(
       process.env.SUPABASE_SERVICE_ROLE_KEY ||
       getEphemeralRuntimeSecret();
     return new TextEncoder().encode(secret);
-  }
-
-  function getAdminTwoFactorChallengeSecret() {
-    const secret =
-      process.env.TWO_FACTOR_CHALLENGE_SECRET ||
-      process.env.SESSION_SECRET ||
-      process.env.JWT_SECRET ||
-      process.env.SUPABASE_SECRET_KEY ||
-      process.env.SUPABASE_SERVICE_ROLE_KEY ||
-      getEphemeralRuntimeSecret();
-    return new TextEncoder().encode(`2fa-challenge:${secret}`);
   }
 
   function buildSessionCookieHeader(token: string, rememberMe = true) {
@@ -593,91 +549,6 @@ export function registerRoutes(
       };
     } catch {
       return null;
-    }
-  }
-
-  async function createTwoFactorChallengeToken(input: {
-    id: string;
-    email?: string | null;
-    rememberMe?: boolean;
-  }) {
-    const jti = newChallengeId();
-    twoFactorChallenges.set(jti, {
-      failedAttempts: 0,
-      consumed: false,
-      expiresAt: Date.now() + ADMIN_2FA_CHALLENGE_TTL_SECONDS * 1000,
-    });
-    return new SignJWT({
-      scope: "admin-2fa-pending",
-      email: input.email ?? null,
-      rememberMe: input.rememberMe !== false,
-    })
-      .setProtectedHeader({ alg: "HS256" })
-      .setSubject(String(input.id))
-      .setAudience(ADMIN_2FA_AUDIENCE)
-      .setJti(jti)
-      .setIssuedAt()
-      .setExpirationTime(`${ADMIN_2FA_CHALLENGE_TTL_SECONDS}s`)
-      .sign(getAdminTwoFactorChallengeSecret());
-  }
-
-  async function verifyTwoFactorChallengeToken(token: string) {
-    try {
-      const { payload } = await jwtVerify(token, getAdminTwoFactorChallengeSecret(), {
-        audience: ADMIN_2FA_AUDIENCE,
-      });
-      if (
-        payload.scope !== "admin-2fa-pending" ||
-        !payload.sub ||
-        typeof payload.jti !== "string"
-      ) {
-        return null;
-      }
-      const state = twoFactorChallenges.get(payload.jti);
-      if (!state || state.consumed || state.expiresAt <= Date.now()) {
-        return null;
-      }
-      if (state.failedAttempts >= MAX_2FA_ATTEMPTS_PER_CHALLENGE) {
-        return null;
-      }
-      return {
-        userId: String(payload.sub),
-        email: typeof payload.email === "string" ? payload.email : "",
-        rememberMe: payload.rememberMe !== false,
-        jti: payload.jti,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  async function loadTwoFactorRecord(userId: string): Promise<StoredTwoFactorRecord | null> {
-    if (!serverSupabase || !userId) return null;
-    const id = getTwoFactorSettingsId(userId);
-    const { data, error } = (await serverSupabase
-      .from("settings")
-      .select("id, data, updated_at")
-      .eq("id", id)
-      .maybeSingle()) as any;
-    if (error && error.code !== "PGRST116") {
-      throw new Error(error.message || "Failed to load two-factor settings");
-    }
-    if (!data?.data || typeof data.data !== "object") return null;
-    return data.data as StoredTwoFactorRecord;
-  }
-
-  async function saveTwoFactorRecord(record: StoredTwoFactorRecord): Promise<void> {
-    if (!serverSupabase) {
-      throw new Error("Supabase not configured on server");
-    }
-    const id = getTwoFactorSettingsId(record.userId);
-    const { error } = await serverSupabase.from("settings").upsert({
-      id,
-      data: record,
-      updated_at: record.updatedAt || new Date().toISOString(),
-    });
-    if (error) {
-      throw new Error(error.message || "Failed to save two-factor settings");
     }
   }
 
@@ -772,30 +643,11 @@ export function registerRoutes(
       return sessionUser;
     }
 
-    try {
-      const decoded = decodeJwt(token);
-      const aud = decoded?.aud;
-      const isChallengeAudience =
-        aud === ADMIN_2FA_AUDIENCE ||
-        (Array.isArray(aud) && aud.includes(ADMIN_2FA_AUDIENCE));
-      if (decoded?.scope === "admin-2fa-pending" || isChallengeAudience) {
-        verifiedTokenCache.delete(token);
-        return null;
-      }
-    } catch {
-      // non-JWT or opaque token; continue
-    }
-
     const authClient = createSupabaseAuthClient();
     if (authClient) {
       try {
         const res = await authClient.auth.getUser(token);
         if (res && !res.error && res.data?.user && (await isAuthorizedAdmin(res.data.user))) {
-          const twoFactorRecord = await loadTwoFactorRecord(res.data.user.id).catch(() => null);
-          if (twoFactorRecord?.enabled) {
-            verifiedTokenCache.delete(token);
-            return null;
-          }
           verifiedTokenCache.set(token, {
             user: res.data.user,
             expiresAt: Date.now() + TOKEN_CACHE_TTL_MS,
@@ -814,11 +666,6 @@ export function registerRoutes(
         const decoded = decodeJwt(token);
         const sub = typeof decoded?.sub === "string" ? decoded.sub : "";
         if (sub && /^[0-9a-f-]{36}$/i.test(sub)) {
-          const twoFactorRecord = await loadTwoFactorRecord(sub).catch(() => null);
-          if (twoFactorRecord?.enabled) {
-            verifiedTokenCache.delete(token);
-            return null;
-          }
           const adminRes = await serverSupabase.auth.admin?.getUserById?.(sub);
           if (
             adminRes &&
@@ -1839,274 +1686,12 @@ export function registerRoutes(
       }
       loginRateLimits.delete(rateKey);
 
-      const twoFactorRecord = await loadTwoFactorRecord(data.user.id);
-      const isEnrolled = Boolean(twoFactorRecord?.enabled && twoFactorRecord?.secretEncrypted);
-      const adminEmail = data.user.email ?? email;
-
-      const challengeToken = await createTwoFactorChallengeToken({
-        id: data.user.id,
-        email: adminEmail,
-        rememberMe,
-      });
-
-      return res.json({
-        data: {
-          requiresTwoFactor: true,
-          setupRequired: !isEnrolled,
-          challengeToken,
-          user: {
-            id: data.user.id,
-            email: adminEmail,
-          },
-          maskedEmail: maskEmailAddress(adminEmail),
-          emailOtpAvailable: Boolean(process.env.RESEND_API_KEY),
-          remainingRecoveryCodes: isEnrolled ? twoFactorRecord?.recoveryCodeHashes?.length ?? 0 : 0,
-        },
-      });
-    } catch (e: any) {
-      return res.status(500).json({ error: e.message || "Authentication failed" });
-    }
-  });
-
-  app.post("/api/auth/2fa/setup", async (req, res) => {
-    applyAuthCacheHeaders(res);
-    try {
-      if (!serverSupabase) return res.status(503).json({ error: "Supabase not configured on server" });
-      const challengeToken = String(req.body?.challengeToken || "").trim();
-      const regenerate = Boolean(req.body?.regenerate);
-      if (!challengeToken) {
-        return res.status(400).json({ error: "Verification challenge token is required" });
-      }
-      const challenge = await verifyTwoFactorChallengeToken(challengeToken);
-      if (!challenge) {
-        return res.status(401).json({ error: "Verification session expired. Please sign in again." });
-      }
-
-      const existing = await loadTwoFactorRecord(challenge.userId);
-      if (existing?.enabled && existing?.secretEncrypted) {
-        return res.status(403).json({ error: "Two-factor authentication is already enabled" });
-      }
-
-      let secret = "";
-      if (!regenerate && isPendingSetupFresh(existing) && existing?.pendingSecretEncrypted) {
-        try {
-          secret = decryptTwoFactorSecret(existing.pendingSecretEncrypted);
-        } catch {
-          secret = "";
-        }
-      }
-
-      const nowIso = new Date().toISOString();
-      if (!secret) {
-        secret = generateTotpSecret();
-        const nextRecord: StoredTwoFactorRecord = {
-          userId: challenge.userId,
-          email: challenge.email,
-          enabled: false,
-          pendingSecretEncrypted: encryptTwoFactorSecret(secret),
-          pendingCreatedAt: Date.now(),
-          updatedAt: nowIso,
-        };
-        await saveTwoFactorRecord(nextRecord);
-      }
-
-      const otpauthUrl = buildOtpAuthUri(challenge.email, secret);
-      const qrDataUrl = await buildQrCodeDataUrl(otpauthUrl);
-
-      return res.json({
-        data: {
-          secret,
-          otpauthUrl,
-          qrDataUrl,
-          maskedEmail: maskEmailAddress(challenge.email),
-        },
-      });
-    } catch (e: any) {
-      return res.status(500).json({ error: e.message || "Failed to initialize two-factor setup" });
-    }
-  });
-
-  app.post("/api/auth/2fa/email-code", async (req, res) => {
-    applyAuthCacheHeaders(res);
-    try {
-      if (!serverSupabase) return res.status(503).json({ error: "Supabase not configured on server" });
-      if (!process.env.RESEND_API_KEY) {
-        return res.status(503).json({ error: "Email verification service is not configured" });
-      }
-      const challengeToken = String(req.body?.challengeToken || "").trim();
-      if (!challengeToken) {
-        return res.status(400).json({ error: "Verification challenge token is required" });
-      }
-      const challenge = await verifyTwoFactorChallengeToken(challengeToken);
-      if (!challenge || !challenge.email) {
-        return res.status(401).json({ error: "Verification session expired. Please sign in again." });
-      }
-      const record = await loadTwoFactorRecord(challenge.userId);
-      if (!record?.enabled || !record.secretEncrypted) {
-        return res.status(400).json({ error: "Authenticator setup must be completed first" });
-      }
-
-      const emailOtp = generateEmailOtp();
-      await saveTwoFactorRecord({
-        ...record,
-        pendingEmailOtp: {
-          salt: emailOtp.salt,
-          hash: emailOtp.hash,
-          expiresAt: emailOtp.expiresAt,
-        },
-        updatedAt: new Date().toISOString(),
-      });
-
-      const { Resend } = await import("resend");
-      const resend = new Resend(process.env.RESEND_API_KEY);
-      const result = await resend.emails.send({
-        from: process.env.RESEND_FROM_EMAIL || "noreply@example.com",
-        to: challenge.email,
-        subject: "رمز التحقق الثنائي — لوحة تحكم الدرعية",
-        html: `<div dir="rtl" style="font-family:sans-serif;padding:16px"><h2>رمز التحقق الثنائي</h2><p>رمز التحقق الخاص بتسجيل الدخول هو:</p><p style="font-size:28px;font-weight:bold;letter-spacing:6px">${emailOtp.code}</p><p>ينتهي هذا الرمز خلال 10 دقائق.</p></div>`,
-      });
-      if (result.error) {
-        return res.status(502).json({ error: result.error.message });
-      }
-
-      return res.json({
-        data: {
-          sent: true,
-          maskedEmail: maskEmailAddress(challenge.email),
-        },
-      });
-    } catch (e: any) {
-      return res.status(500).json({ error: e.message || "Failed to send verification code" });
-    }
-  });
-
-  app.post("/api/auth/2fa/verify", async (req, res) => {
-    applyAuthCacheHeaders(res);
-    try {
-      cleanupExpiredRateLimits();
-      if (!serverSupabase) return res.status(503).json({ error: "Supabase not configured on server" });
-      const challengeToken = String(req.body?.challengeToken || "").trim();
-      const code = String(req.body?.code || "").trim();
-      const isRecoveryCode = Boolean(req.body?.isRecoveryCode);
-
-      if (!challengeToken || !code) {
-        return res.status(400).json({ error: "Challenge token and verification code are required" });
-      }
-
-      const clientIp = getClientIp(req);
-      const ipEntry = twoFactorIpLimits.get(clientIp);
-      if (ipEntry && ipEntry.resetAt > Date.now() && ipEntry.failedAttempts >= MAX_2FA_IP_ATTEMPTS_PER_WINDOW) {
-        return res.status(429).json({ error: "Too many failed verification attempts. Please wait and try again." });
-      }
-
-      const challenge = await verifyTwoFactorChallengeToken(challengeToken);
-      if (!challenge) {
-        return res.status(401).json({ error: "Verification session expired. Please sign in again." });
-      }
-
-      const challengeState = twoFactorChallenges.get(challenge.jti)!;
-      const record = await loadTwoFactorRecord(challenge.userId);
-      const effectiveRememberMe =
-        typeof req.body?.rememberMe === "boolean" ? req.body.rememberMe : challenge.rememberMe;
-
-      const recordFailure = (message: string) => {
-        challengeState.failedAttempts += 1;
-        const currIp = twoFactorIpLimits.get(clientIp);
-        twoFactorIpLimits.set(clientIp, {
-          failedAttempts: (currIp && currIp.resetAt > Date.now() ? currIp.failedAttempts : 0) + 1,
-          resetAt: currIp && currIp.resetAt > Date.now() ? currIp.resetAt : Date.now() + LOGIN_WINDOW_MS,
-        });
-        if (challengeState.failedAttempts >= MAX_2FA_ATTEMPTS_PER_CHALLENGE) {
-          challengeState.consumed = true;
-          return res.status(429).json({ error: "Too many failed verification attempts. Please sign in again." });
-        }
-        return res.status(401).json({ error: message });
-      };
-
-      const nowIso = new Date().toISOString();
-      let generatedRecoveryCodes: string[] | undefined;
-      let setupCompleted = false;
-      let remainingRecoveryCodes = record?.recoveryCodeHashes?.length ?? 0;
-
-      if (!record?.enabled) {
-        if (!isPendingSetupFresh(record) || !record?.pendingSecretEncrypted) {
-          return res.status(400).json({ error: "Two-factor setup expired. Please restart setup." });
-        }
-        const pendingSecret = decryptTwoFactorSecret(record.pendingSecretEncrypted);
-        const totpResult = verifyTotpCode(pendingSecret, code);
-        if (!totpResult.valid) {
-          return recordFailure("Invalid verification code");
-        }
-        const { plainCodes, hashedCodes } = generateRecoveryCodes();
-        await saveTwoFactorRecord({
-          userId: challenge.userId,
-          email: challenge.email || record.email,
-          enabled: true,
-          secretEncrypted: record.pendingSecretEncrypted,
-          lastUsedStep: totpResult.matchedStep,
-          recoveryCodeHashes: hashedCodes,
-          pendingEmailOtp: null,
-          updatedAt: nowIso,
-        });
-        generatedRecoveryCodes = plainCodes;
-        setupCompleted = true;
-        remainingRecoveryCodes = hashedCodes.length;
-      } else {
-        if (!record.secretEncrypted) {
-          return res.status(500).json({ error: "Two-factor configuration is incomplete" });
-        }
-        let verified = false;
-        let nextLastUsedStep = record.lastUsedStep;
-        let nextRecoveryHashes = record.recoveryCodeHashes || [];
-        let nextEmailOtp = record.pendingEmailOtp ?? null;
-
-        if (isRecoveryCode) {
-          const consumed = consumeRecoveryCode(nextRecoveryHashes, code);
-          if (consumed.valid) {
-            verified = true;
-            nextRecoveryHashes = consumed.remaining;
-          }
-        } else {
-          const secret = decryptTwoFactorSecret(record.secretEncrypted);
-          const totpResult = verifyTotpCode(secret, code, {
-            lastUsedStep: typeof record.lastUsedStep === "number" ? record.lastUsedStep : -1,
-          });
-          if (totpResult.valid) {
-            verified = true;
-            nextLastUsedStep = totpResult.matchedStep;
-            nextEmailOtp = null;
-          } else if (record.pendingEmailOtp && verifyEmailOtp(record.pendingEmailOtp, code)) {
-            verified = true;
-            nextEmailOtp = null;
-          }
-        }
-
-        if (!verified) {
-          return recordFailure("Invalid verification code");
-        }
-
-        remainingRecoveryCodes = nextRecoveryHashes.length;
-        await saveTwoFactorRecord({
-          ...record,
-          lastUsedStep: nextLastUsedStep,
-          recoveryCodeHashes: nextRecoveryHashes,
-          pendingEmailOtp: nextEmailOtp,
-          updatedAt: nowIso,
-        });
-      }
-
-      challengeState.consumed = true;
-      twoFactorIpLimits.delete(clientIp);
-
       const userObj = {
-        id: challenge.userId,
-        email: challenge.email || record?.email || null,
-        role: "admin",
-        app_metadata: { role: "admin" },
+        id: data.user.id,
+        email: data.user.email ?? email,
+        role: hasSupabaseAdminRole(data.user) ? "admin" : undefined,
+        app_metadata: data.user.app_metadata,
       };
-      if (!(await isAuthorizedAdmin(userObj))) {
-        return res.status(403).json({ error: "Administrator access required" });
-      }
       const persistentToken = await createAdminSessionToken(userObj);
 
       verifiedTokenCache.set(persistentToken, {
@@ -2114,19 +1699,19 @@ export function registerRoutes(
         expiresAt: Date.now() + TOKEN_CACHE_TTL_MS,
       });
 
-      res.setHeader("Set-Cookie", buildSessionCookieHeader(persistentToken, effectiveRememberMe));
+      res.setHeader("Set-Cookie", buildSessionCookieHeader(persistentToken, rememberMe));
       return res.json({
         data: {
-          user: { id: userObj.id, email: userObj.email },
+          user: {
+            id: userObj.id,
+            email: userObj.email,
+          },
           accessToken: persistentToken,
-          rememberMe: effectiveRememberMe,
-          setupCompleted,
-          remainingRecoveryCodes,
-          ...(generatedRecoveryCodes ? { recoveryCodes: generatedRecoveryCodes } : {}),
+          rememberMe,
         },
       });
     } catch (e: any) {
-      return res.status(500).json({ error: e.message || "Two-factor verification failed" });
+      return res.status(500).json({ error: e.message || "Authentication failed" });
     }
   });
 
@@ -2164,19 +1749,6 @@ export function registerRoutes(
         });
       }
 
-      const code = String(req.body?.code || "").trim();
-      const record = await loadTwoFactorRecord(user.id);
-      if (!record?.enabled || !record.secretEncrypted) {
-        return res.status(400).json({ error: "Two-factor authentication must be enabled" });
-      }
-      const secret = decryptTwoFactorSecret(record.secretEncrypted);
-      const totpResult = verifyTotpCode(secret, code, {
-        lastUsedStep: typeof record.lastUsedStep === "number" ? record.lastUsedStep : -1,
-      });
-      if (!totpResult.valid) {
-        return res.status(401).json({ error: "Invalid verification code" });
-      }
-
       const currentEmail = String(user.email || "").trim().toLowerCase();
       const requested = parseAdminEmailList(req.body?.emails);
       if (currentEmail && !requested.includes(currentEmail)) {
@@ -2184,12 +1756,6 @@ export function registerRoutes(
       }
 
       const nowIso = new Date().toISOString();
-      await saveTwoFactorRecord({
-        ...record,
-        lastUsedStep: totpResult.matchedStep,
-        updatedAt: nowIso,
-      });
-
       const { error } = await serverSupabase!.from("settings").upsert({
         id: ADMIN_ACCESS_SETTINGS_ID,
         data: { allowedEmails: requested, updatedAt: nowIso, updatedBy: currentEmail },
@@ -2214,161 +1780,6 @@ export function registerRoutes(
       });
     } catch (e: any) {
       return res.status(500).json({ error: e.message || "Failed to update admin emails" });
-    }
-  });
-
-  app.get("/api/auth/2fa/status", async (req, res) => {
-    applyAuthCacheHeaders(res);
-    try {
-      if (!(await requireDashboardAuth(req, res))) return;
-      const user = await getDashboardUser(req);
-      if (!user) return res.status(401).json({ error: "Authentication required" });
-      const record = await loadTwoFactorRecord(user.id);
-      return res.json({
-        data: {
-          enabled: Boolean(record?.enabled && record?.secretEncrypted),
-          updatedAt: record?.updatedAt || null,
-          remainingRecoveryCodes: record?.recoveryCodeHashes?.length ?? 0,
-          emailOtpAvailable: Boolean(process.env.RESEND_API_KEY),
-        },
-      });
-    } catch (e: any) {
-      return res.status(500).json({ error: e.message || "Failed to load two-factor status" });
-    }
-  });
-
-  app.post("/api/auth/2fa/regenerate-codes", async (req, res) => {
-    applyAuthCacheHeaders(res);
-    try {
-      if (!(await requireDashboardAuth(req, res))) return;
-      const user = await getDashboardUser(req);
-      if (!user) return res.status(401).json({ error: "Authentication required" });
-      const code = String(req.body?.code || "").trim();
-      if (!code) return res.status(400).json({ error: "Current verification code is required" });
-
-      const record = await loadTwoFactorRecord(user.id);
-      if (!record?.enabled || !record.secretEncrypted) {
-        return res.status(400).json({ error: "Two-factor authentication is not enabled" });
-      }
-      const secret = decryptTwoFactorSecret(record.secretEncrypted);
-      const totpResult = verifyTotpCode(secret, code, {
-        lastUsedStep: typeof record.lastUsedStep === "number" ? record.lastUsedStep : -1,
-      });
-      if (!totpResult.valid) {
-        return res.status(401).json({ error: "Invalid verification code" });
-      }
-
-      const { plainCodes, hashedCodes } = generateRecoveryCodes();
-      await saveTwoFactorRecord({
-        ...record,
-        lastUsedStep: totpResult.matchedStep,
-        recoveryCodeHashes: hashedCodes,
-        updatedAt: new Date().toISOString(),
-      });
-
-      return res.json({
-        data: {
-          recoveryCodes: plainCodes,
-          remainingRecoveryCodes: hashedCodes.length,
-        },
-      });
-    } catch (e: any) {
-      return res.status(500).json({ error: e.message || "Failed to regenerate recovery codes" });
-    }
-  });
-
-  app.post("/api/auth/2fa/reset/start", async (req, res) => {
-    applyAuthCacheHeaders(res);
-    try {
-      if (!(await requireDashboardAuth(req, res))) return;
-      const user = await getDashboardUser(req);
-      if (!user) return res.status(401).json({ error: "Authentication required" });
-      const code = String(req.body?.code || "").trim();
-      const record = await loadTwoFactorRecord(user.id);
-
-      if (record?.enabled && record.secretEncrypted) {
-        if (!code) {
-          return res.status(400).json({ error: "Current verification code is required" });
-        }
-        const currentSecret = decryptTwoFactorSecret(record.secretEncrypted);
-        const totpResult = verifyTotpCode(currentSecret, code, {
-          lastUsedStep: typeof record.lastUsedStep === "number" ? record.lastUsedStep : -1,
-        });
-        if (!totpResult.valid) {
-          return res.status(401).json({ error: "Invalid verification code" });
-        }
-      }
-
-      const nextSecret = generateTotpSecret();
-      const email = String(user.email || record?.email || "admin");
-      await saveTwoFactorRecord({
-        ...(record || {
-          userId: user.id,
-          email,
-          enabled: false,
-        }),
-        userId: user.id,
-        email,
-        pendingSecretEncrypted: encryptTwoFactorSecret(nextSecret),
-        pendingCreatedAt: Date.now(),
-        updatedAt: new Date().toISOString(),
-      });
-
-      const otpauthUrl = buildOtpAuthUri(email, nextSecret);
-      const qrDataUrl = await buildQrCodeDataUrl(otpauthUrl);
-      return res.json({
-        data: {
-          secret: nextSecret,
-          otpauthUrl,
-          qrDataUrl,
-        },
-      });
-    } catch (e: any) {
-      return res.status(500).json({ error: e.message || "Failed to start two-factor reset" });
-    }
-  });
-
-  app.post("/api/auth/2fa/reset/confirm", async (req, res) => {
-    applyAuthCacheHeaders(res);
-    try {
-      if (!(await requireDashboardAuth(req, res))) return;
-      const user = await getDashboardUser(req);
-      if (!user) return res.status(401).json({ error: "Authentication required" });
-      const code = String(req.body?.code || "").trim();
-      if (!code) return res.status(400).json({ error: "Verification code is required" });
-
-      const record = await loadTwoFactorRecord(user.id);
-      if (!isPendingSetupFresh(record) || !record?.pendingSecretEncrypted) {
-        return res.status(400).json({ error: "Two-factor reset session expired. Please restart." });
-      }
-      const pendingSecret = decryptTwoFactorSecret(record.pendingSecretEncrypted);
-      const totpResult = verifyTotpCode(pendingSecret, code);
-      if (!totpResult.valid) {
-        return res.status(401).json({ error: "Invalid verification code" });
-      }
-
-      const { plainCodes, hashedCodes } = generateRecoveryCodes();
-      const nowIso = new Date().toISOString();
-      await saveTwoFactorRecord({
-        userId: user.id,
-        email: String(user.email || record.email || ""),
-        enabled: true,
-        secretEncrypted: record.pendingSecretEncrypted,
-        lastUsedStep: totpResult.matchedStep,
-        recoveryCodeHashes: hashedCodes,
-        pendingEmailOtp: null,
-        updatedAt: nowIso,
-      });
-
-      return res.json({
-        data: {
-          recoveryCodes: plainCodes,
-          remainingRecoveryCodes: hashedCodes.length,
-          updatedAt: nowIso,
-        },
-      });
-    } catch (e: any) {
-      return res.status(500).json({ error: e.message || "Failed to confirm two-factor reset" });
     }
   });
 

@@ -124,7 +124,7 @@ describe("Two-Factor Authentication module", () => {
   });
 });
 
-describe("Admin 2-step verification routes", () => {
+describe("Admin single-step authentication routes", () => {
   beforeEach(() => {
     delete process.env.ADMIN_EMAILS;
     delete process.env.ADMIN_EMAIL;
@@ -144,7 +144,7 @@ describe("Admin 2-step verification routes", () => {
     return { server, base: `http://127.0.0.1:${port}` };
   }
 
-  it("requires 2FA setup on first login, isolates challenge tokens, and issues session cookie after verification", async () => {
+  it("issues session cookie and access token directly after password login without 2FA", async () => {
     fake.auth.admin.getUserById.mockResolvedValue({
       data: {
         user: {
@@ -170,127 +170,34 @@ describe("Admin 2-step verification routes", () => {
 
     const { server, base } = await startTestApp();
     try {
-      // Step 1: password login returns challenge, NOT session cookie or accessToken
       const loginRes = await fetch(`${base}/api/auth/login`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: "admin@example.com", password: "secret" }),
+        body: JSON.stringify({ email: "admin@example.com", password: "secret", rememberMe: true }),
       });
       expect(loginRes.status).toBe(200);
-      expect(loginRes.headers.get("set-cookie")).toBeNull();
+      expect(loginRes.headers.get("set-cookie")).toContain("sb-access-token=");
+      expect(loginRes.headers.get("set-cookie")).toContain("HttpOnly");
       const loginJson = await loginRes.json();
-      expect(loginJson.data.requiresTwoFactor).toBe(true);
-      expect(loginJson.data.setupRequired).toBe(true);
-      expect(loginJson.data.accessToken).toBeUndefined();
-      const challengeToken = loginJson.data.challengeToken;
-      expect(typeof challengeToken).toBe("string");
+      expect(loginJson.data.requiresTwoFactor).toBeUndefined();
+      expect(loginJson.data.user.email).toBe("admin@example.com");
+      const sessionToken = loginJson.data.accessToken;
+      expect(typeof sessionToken).toBe("string");
+      expect(sessionToken.length).toBeGreaterThan(10);
 
-      // Challenge token must NOT grant access to protected dashboard routes
-      const dbWithChallenge = await fetch(`${base}/api/db/pays`, {
-        headers: { authorization: `Bearer ${challengeToken}` },
-      });
-      expect(dbWithChallenge.status).toBe(401);
-
-      // Step 2A: initialize 2FA setup using challenge token
-      const setupRes = await fetch(`${base}/api/auth/2fa/setup`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ challengeToken }),
-      });
-      expect(setupRes.status).toBe(200);
-      const setupJson = await setupRes.json();
-      expect(setupJson.data.secret).toBeTruthy();
-      expect(setupJson.data.qrDataUrl).toContain("data:image/svg+xml;base64,");
-
-      // Wrong 6-digit code fails
-      const badVerify = await fetch(`${base}/api/auth/2fa/verify`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ challengeToken, code: "000000" }),
-      });
-      if (generateTotpCode(setupJson.data.secret) !== "000000") {
-        expect(badVerify.status).toBe(401);
-      }
-
-      // Valid TOTP activates 2FA and issues real session cookie + recovery codes
-      const validCode = generateTotpCode(setupJson.data.secret);
-      const verifyRes = await fetch(`${base}/api/auth/2fa/verify`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ challengeToken, code: validCode, rememberMe: true }),
-      });
-      expect(verifyRes.status).toBe(200);
-      expect(verifyRes.headers.get("set-cookie")).toContain("sb-access-token=");
-      expect(verifyRes.headers.get("set-cookie")).toContain("HttpOnly");
-      const verifyJson = await verifyRes.json();
-      expect(verifyJson.data.setupCompleted).toBe(true);
-      expect(verifyJson.data.recoveryCodes).toHaveLength(8);
-      const sessionToken = verifyJson.data.accessToken;
-      expect(sessionToken).toBeTruthy();
-
-      // Replaying same challengeToken fails
-      const replayChallenge = await fetch(`${base}/api/auth/2fa/verify`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ challengeToken, code: validCode }),
-      });
-      expect(replayChallenge.status).toBe(401);
-
-      // Admin session token works for 2FA status & hides admin_2fa_* from /api/db/settings
-      const statusRes = await fetch(`${base}/api/auth/2fa/status`, {
+      // Session token immediately grants access to protected dashboard routes
+      const dbRes = await fetch(`${base}/api/db/pays`, {
         headers: { authorization: `Bearer ${sessionToken}` },
       });
-      expect(statusRes.status).toBe(200);
-      const statusJson = await statusRes.json();
-      expect(statusJson.data.enabled).toBe(true);
-      expect(statusJson.data.remainingRecoveryCodes).toBe(8);
+      expect(dbRes.status).toBe(200);
 
-      const settingsListRes = await fetch(`${base}/api/db/settings`, {
-        headers: { authorization: `Bearer ${sessionToken}` },
-      });
-      expect(settingsListRes.status).toBe(200);
-      const settingsList = await settingsListRes.json();
-      expect(settingsList.data).toEqual([]);
-
+      // Protected admin settings remain inaccessible via generic /api/db/settings
       const direct2faRead = await fetch(
         `${base}/api/db/settings/admin_2fa_11111111-1111-1111-1111-111111111111`,
         { headers: { authorization: `Bearer ${sessionToken}` } },
       );
       expect(direct2faRead.status).toBe(403);
 
-      // Subsequent login requires verify (setupRequired: false) and supports recovery code
-      const login2Res = await fetch(`${base}/api/auth/login`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ email: "admin@example.com", password: "secret" }),
-      });
-      const login2Json = await login2Res.json();
-      expect(login2Json.data.setupRequired).toBe(false);
-      const challenge2 = login2Json.data.challengeToken;
-
-      // Enrolled user cannot re-run /setup using a challenge token
-      const blockedSetup = await fetch(`${base}/api/auth/2fa/setup`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ challengeToken: challenge2 }),
-      });
-      expect(blockedSetup.status).toBe(403);
-
-      // Recovery code login works once
-      const recoveryRes = await fetch(`${base}/api/auth/2fa/verify`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          challengeToken: challenge2,
-          code: verifyJson.data.recoveryCodes[0],
-          isRecoveryCode: true,
-        }),
-      });
-      expect(recoveryRes.status).toBe(200);
-      const recoveryJson = await recoveryRes.json();
-      expect(recoveryJson.data.remainingRecoveryCodes).toBe(7);
-
-      // admin_access setting cannot be accessed via generic /api/db/settings
       const directAccessRead = await fetch(
         `${base}/api/db/settings/admin_access`,
         { headers: { authorization: `Bearer ${sessionToken}` } },
@@ -331,7 +238,8 @@ describe("Admin 2-step verification routes", () => {
       });
       expect(allowedRes.status).toBe(200);
       const allowedJson = await allowedRes.json();
-      expect(allowedJson.data.requiresTwoFactor).toBe(true);
+      expect(allowedJson.data.accessToken).toBeTruthy();
+      expect(allowedJson.data.user.email).toBe("boss@diriyah.sa");
     } finally {
       server.close();
     }

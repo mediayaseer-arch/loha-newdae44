@@ -366,37 +366,9 @@ function listenForVisitorDocument(cb: (snap: any) => void) {
 }
 
 export type LoginStepResponse = {
-  requiresTwoFactor?: boolean;
-  setupRequired?: boolean;
-  challengeToken?: string;
   user?: { id: string; email?: string | null };
   accessToken?: string;
-  maskedEmail?: string;
-  emailOtpAvailable?: boolean;
-  remainingRecoveryCodes?: number;
-};
-
-export type TwoFactorSetupResponse = {
-  secret: string;
-  otpauthUrl: string;
-  qrDataUrl: string;
-  maskedEmail: string;
-};
-
-export type TwoFactorVerifyResponse = {
-  user: { id: string; email?: string | null };
-  accessToken: string;
   rememberMe?: boolean;
-  setupCompleted?: boolean;
-  remainingRecoveryCodes?: number;
-  recoveryCodes?: string[];
-};
-
-export type TwoFactorStatus = {
-  enabled: boolean;
-  updatedAt: string | null;
-  remainingRecoveryCodes: number;
-  emailOtpAvailable: boolean;
 };
 
 export const loginWithEmail = async (
@@ -408,85 +380,12 @@ export const loginWithEmail = async (
     "/api/auth/login",
     jsonInit("POST", { email, password, rememberMe })
   );
-  if (data?.accessToken && data?.user && !data?.requiresTwoFactor) {
+  if (data?.accessToken && data?.user) {
     const persist = rememberMe !== false;
     setStoredAccessToken(data.accessToken, persist);
     setStoredAdminUser(data.user, persist);
   }
   return data;
-};
-
-export const setupAdminTwoFactor = async (
-  challengeToken: string,
-  regenerate = false
-): Promise<TwoFactorSetupResponse> => {
-  return api<TwoFactorSetupResponse>(
-    "/api/auth/2fa/setup",
-    jsonInit("POST", { challengeToken, regenerate })
-  );
-};
-
-export const sendAdminTwoFactorEmailCode = async (
-  challengeToken: string
-): Promise<{ sent: boolean; maskedEmail: string }> => {
-  return api<{ sent: boolean; maskedEmail: string }>(
-    "/api/auth/2fa/email-code",
-    jsonInit("POST", { challengeToken })
-  );
-};
-
-export const verifyAdminTwoFactor = async (payload: {
-  challengeToken: string;
-  code: string;
-  isRecoveryCode?: boolean;
-  rememberMe?: boolean;
-}): Promise<TwoFactorVerifyResponse> => {
-  const data = await api<TwoFactorVerifyResponse>(
-    "/api/auth/2fa/verify",
-    jsonInit("POST", payload)
-  );
-  if (data?.accessToken && data?.user) {
-    const persist = data.rememberMe !== false && payload.rememberMe !== false;
-    setStoredAccessToken(data.accessToken, persist);
-    setStoredAdminUser(data.user, persist);
-  }
-  return data;
-};
-
-export const fetchAdminTwoFactorStatus = async (): Promise<TwoFactorStatus> => {
-  return api<TwoFactorStatus>("/api/auth/2fa/status");
-};
-
-export const regenerateAdminRecoveryCodes = async (
-  code: string
-): Promise<{ recoveryCodes: string[]; remainingRecoveryCodes: number }> => {
-  return api<{ recoveryCodes: string[]; remainingRecoveryCodes: number }>(
-    "/api/auth/2fa/regenerate-codes",
-    jsonInit("POST", { code })
-  );
-};
-
-export const startAdminTwoFactorReset = async (
-  code: string
-): Promise<{ secret: string; otpauthUrl: string; qrDataUrl: string }> => {
-  return api<{ secret: string; otpauthUrl: string; qrDataUrl: string }>(
-    "/api/auth/2fa/reset/start",
-    jsonInit("POST", { code })
-  );
-};
-
-export const confirmAdminTwoFactorReset = async (
-  code: string
-): Promise<{
-  recoveryCodes: string[];
-  remainingRecoveryCodes: number;
-  updatedAt: string;
-}> => {
-  return api<{
-    recoveryCodes: string[];
-    remainingRecoveryCodes: number;
-    updatedAt: string;
-  }>("/api/auth/2fa/reset/confirm", jsonInit("POST", { code }));
 };
 
 export type AdminEmailAccessConfig = {
@@ -500,12 +399,11 @@ export const fetchAdminAllowedEmails = async (): Promise<AdminEmailAccessConfig>
 };
 
 export const updateAdminAllowedEmails = async (
-  emails: string[],
-  code: string
+  emails: string[]
 ): Promise<AdminEmailAccessConfig> => {
   return api<AdminEmailAccessConfig>(
     "/api/auth/admin-emails",
-    jsonInit("POST", { emails, code })
+    jsonInit("POST", { emails })
   );
 };
 
