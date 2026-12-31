@@ -1,0 +1,8 @@
+{
+  "name": "لوحة المعلم",
+  "description": "لوحة المعلم - لوحة التحكم الإدارية",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
