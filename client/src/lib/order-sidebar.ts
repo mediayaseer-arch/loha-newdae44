@@ -16,6 +16,8 @@ export type DashboardSidebarFilter =
   | "completed"
   | "cards";
 
+export type DashboardSidebarSort = "cards" | "recent";
+
 type SidebarVisitor = {
   id?: unknown;
   name?: unknown;
@@ -35,17 +37,18 @@ export function filterDashboardSidebarVisitors<T extends SidebarVisitor>(
     isCompleted: (visitor: T) => boolean;
     hasCard?: (visitor: T) => boolean;
   },
+  sortBy: DashboardSidebarSort = "recent",
 ): T[] {
   let list = getAllSidebarVisitors(visitors);
   if (filter === "online") list = list.filter(predicates.isOnline);
   if (filter === "waiting") list = list.filter(predicates.isWaiting);
   if (filter === "completed") list = list.filter(predicates.isCompleted);
+  const checkHasCard = (visitor: T) =>
+    predicates.hasCard
+      ? predicates.hasCard(visitor)
+      : Boolean(visitor.payment?.cardLast4);
   if (filter === "cards") {
-    list = list.filter((visitor) =>
-      predicates.hasCard
-        ? predicates.hasCard(visitor)
-        : Boolean(visitor.payment?.cardLast4),
-    );
+    list = list.filter(checkHasCard);
   }
 
   const normalizedSearch = search.trim().toLowerCase();
@@ -66,6 +69,11 @@ export function filterDashboardSidebarVisitors<T extends SidebarVisitor>(
   }
 
   return list.sort((a, b) => {
+    if (sortBy === "cards") {
+      const aCard = checkHasCard(a) ? 1 : 0;
+      const bCard = checkHasCard(b) ? 1 : 0;
+      if (aCard !== bCard) return bCard - aCard;
+    }
     const aTime = new Date(String(a.updatedAt ?? 0)).getTime() || 0;
     const bTime = new Date(String(b.updatedAt ?? 0)).getTime() || 0;
     return bTime - aTime;

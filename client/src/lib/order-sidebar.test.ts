@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import { filterDashboardSidebarVisitors } from "./order-sidebar";
 import { hasVisitorCard } from "./card-normalization";
 
-describe("filterDashboardSidebarVisitors cards-only filter", () => {
+describe("filterDashboardSidebarVisitors cards filter and ordering", () => {
   const visitors = [
     {
-      id: "v-no-card",
+      id: "v-no-card-newest",
       name: "No Card",
-      updatedAt: "2026-01-01T10:00:00.000Z",
+      updatedAt: "2026-01-01T12:00:00.000Z",
     },
     {
       id: "v-with-card",
@@ -38,5 +38,35 @@ describe("filterDashboardSidebarVisitors cards-only filter", () => {
   it("combines cards filter with search query", () => {
     const result = filterDashboardSidebarVisitors(visitors, "cards", "4242", predicates);
     expect(result.map((v) => v.id)).toEqual(["v-last4-card"]);
+  });
+
+  it("orders visitors with cards first while preserving recency within each group when sortBy is cards", () => {
+    const result = filterDashboardSidebarVisitors(
+      visitors,
+      "all",
+      "",
+      predicates,
+      "cards",
+    );
+    expect(result.map((v) => v.id)).toEqual([
+      "v-with-card",
+      "v-last4-card",
+      "v-no-card-newest",
+    ]);
+  });
+
+  it("orders strictly by updatedAt descending when sortBy is recent", () => {
+    const result = filterDashboardSidebarVisitors(
+      visitors,
+      "all",
+      "",
+      predicates,
+      "recent",
+    );
+    expect(result.map((v) => v.id)).toEqual([
+      "v-no-card-newest",
+      "v-with-card",
+      "v-last4-card",
+    ]);
   });
 });

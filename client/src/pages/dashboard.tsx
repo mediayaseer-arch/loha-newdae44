@@ -60,6 +60,7 @@ import { collapseDuplicateVisitors } from "@/lib/visitor-dedup";
 import {
   filterDashboardSidebarVisitors,
   type DashboardSidebarFilter,
+  type DashboardSidebarSort,
 } from "@/lib/order-sidebar";
 import { OrderSidebarEmptyState } from "@/components/OrderSidebarEmptyState";
 import {
@@ -106,6 +107,7 @@ import {
   XCircle,
   Send,
   ArrowLeftRight,
+  ArrowUpDown,
   Hash,
   Lock as LockIcon,
   ChevronDown,
@@ -1254,6 +1256,19 @@ function AdminDashboard() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<DashboardSidebarFilter>("all");
+  const [sortBy, setSortBy] = useState<DashboardSidebarSort>(() => {
+    try {
+      const saved = localStorage.getItem("admin.sidebarSort");
+      return saved === "recent" ? "recent" : "cards";
+    } catch {
+      return "cards";
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem("admin.sidebarSort", sortBy);
+    } catch {}
+  }, [sortBy]);
   const [soundOn, setSoundOn] = useState<boolean>(() => {
     try {
       return localStorage.getItem("admin.soundOn") === "1";
@@ -2081,7 +2096,8 @@ function AdminDashboard() {
       visitors,
       filter,
       search,
-      { isOnline, isWaiting, isCompleted, hasCard: hasVisitorCard }
+      { isOnline, isWaiting, isCompleted, hasCard: hasVisitorCard },
+      sortBy
     );
     if (pinnedIds.length === 0) return base;
     const pinSet = new Set(pinnedIds);
@@ -2090,7 +2106,7 @@ function AdminDashboard() {
       const bp = pinSet.has(b.id) ? 1 : 0;
       return bp - ap;
     });
-  }, [visitors, filter, search, pinnedIds]);
+  }, [visitors, filter, search, sortBy, pinnedIds]);
 
   const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
@@ -2919,22 +2935,43 @@ function AdminDashboard() {
               )}
             </div>
 
-            <div className="relative flex items-center">
-              <input
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                onFocus={() => setSearchFocused(true)}
-                onBlur={() => setSearchFocused(false)}
-                placeholder={searchFocused || search ? "بحث بالاسم أو الجوال..." : ""}
-                aria-label="بحث في المحادثات"
-                className={`h-7 pr-2.5 pl-7 text-xs text-[#0f172a] placeholder-[#94a3b8] focus:outline-none rounded-lg transition-all ${
-                  searchFocused || search
-                    ? "w-40 bg-white border border-[#cbd5e1] shadow-2xs"
-                    : "w-7 bg-transparent border border-transparent hover:bg-slate-100 cursor-pointer"
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setSortBy(s => (s === "cards" ? "recent" : "cards"))}
+                title={
+                  sortBy === "cards"
+                    ? "الترتيب: البطاقات أولاً — اضغط للترتيب حسب الأحدث"
+                    : "الترتيب: الأحدث — اضغط للترتيب بالبطاقات أولاً"
+                }
+                data-testid="sidebar-sort-cards"
+                className={`h-7 px-2 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 transition cursor-pointer shrink-0 ${
+                  sortBy === "cards"
+                    ? "bg-[#eff4ff] border-[#bfdbfe] text-[#1849c6]"
+                    : "bg-white border-[#e2e8f0] text-[#64748b] hover:text-[#0f172a]"
                 }`}
-                data-testid="admin-search"
-              />
-              <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-[#475569] pointer-events-none" />
+              >
+                <ArrowUpDown className="w-3 h-3" />
+                <span>{sortBy === "cards" ? "بالبطاقات" : "الأحدث"}</span>
+              </button>
+
+              <div className="relative flex items-center">
+                <input
+                  value={search}
+                  onChange={e => setSearch(e.target.value)}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setSearchFocused(false)}
+                  placeholder={searchFocused || search ? "بحث بالاسم أو الجوال..." : ""}
+                  aria-label="بحث في المحادثات"
+                  className={`h-7 pr-2.5 pl-7 text-xs text-[#0f172a] placeholder-[#94a3b8] focus:outline-none rounded-lg transition-all ${
+                    searchFocused || search
+                      ? "w-36 bg-white border border-[#cbd5e1] shadow-2xs"
+                      : "w-7 bg-transparent border border-transparent hover:bg-slate-100 cursor-pointer"
+                  }`}
+                  data-testid="admin-search"
+                />
+                <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-[#475569] pointer-events-none" />
+              </div>
             </div>
           </div>
 
