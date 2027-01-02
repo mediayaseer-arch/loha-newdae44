@@ -53,6 +53,8 @@ import {
 } from "@/lib/directed-step-routing";
 import {
   extractVisitorVerificationSummary,
+  getVisibleVerificationSections,
+  hasDisplayableValue,
   type VerificationStatusTone,
 } from "@/lib/visitor-verification-details";
 import { isPresenceOnline } from "@/lib/presence";
@@ -3512,18 +3514,24 @@ function AdminDashboard() {
                       {selected.geoCity ? ` · ${selected.geoCity}` : ""}
                     </span>
                   )}
-                  <span className="flex items-center gap-1">
-                    <Globe className="w-3 h-3 text-[#64748b]" />
-                    Chrome
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <PhoneIcon className="w-3 h-3 text-[#64748b]" />
-                    mobile
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Monitor className="w-3 h-3 text-[#64748b]" />
-                    {selected.os || "AndroidOS"}
-                  </span>
+                  {(selected as any).browser && (
+                    <span className="flex items-center gap-1">
+                      <Globe className="w-3 h-3 text-[#64748b]" />
+                      {(selected as any).browser}
+                    </span>
+                  )}
+                  {(selected as any).device && (
+                    <span className="flex items-center gap-1">
+                      <PhoneIcon className="w-3 h-3 text-[#64748b]" />
+                      {(selected as any).device}
+                    </span>
+                  )}
+                  {selected.os && (
+                    <span className="flex items-center gap-1">
+                      <Monitor className="w-3 h-3 text-[#64748b]" />
+                      {selected.os}
+                    </span>
+                  )}
                   {(selected as any).isp && (
                     <span className="flex items-center gap-1">
                       <Building2 className="w-3 h-3 text-[#64748b]" />
@@ -3552,9 +3560,11 @@ function AdminDashboard() {
 
                 <div className="flex items-center gap-3 my-6">
                   <span className="h-px flex-1 bg-[#cbd5e1]/80" />
-                  <span className="text-[11px] text-[#475569] bg-white/90 backdrop-blur-xs px-3 py-0.5 rounded-full border border-[#e2e8f0] font-mono tabular-nums shrink-0 shadow-2xs">
-                    {fmtTime(selected.updatedAt)}
-                  </span>
+                  {hasDisplayableValue(fmtTime(selected.updatedAt)) && (
+                    <span className="text-[11px] text-[#475569] bg-white/90 backdrop-blur-xs px-3 py-0.5 rounded-full border border-[#e2e8f0] font-mono tabular-nums shrink-0 shadow-2xs">
+                      {fmtTime(selected.updatedAt)}
+                    </span>
+                  )}
                   <span className="h-px flex-1 bg-[#cbd5e1]/80" />
                 </div>
 
@@ -4027,8 +4037,8 @@ function Row({
   value: any;
   mono?: boolean;
 }) {
-  const text = safeText(value);
-  if (!text) return null;
+  const text = safeText(value).trim();
+  if (!text || text === "—") return null;
   return (
     <div className="flex items-baseline justify-between gap-4 py-1.5 border-b border-[#e2e8f0]/50 last:border-b-0 leading-[1.6]">
       <span className="text-[#64748b] text-[12px] font-medium shrink-0">{label}</span>
@@ -4050,7 +4060,7 @@ function VisitorHeaderCard({ visitor }: { visitor: Visitor }) {
       badge={online ? "متصل" : "غير متصل"}
     >
       <div className="space-y-1 text-[12px]">
-        <Row label="الاسم" value={visitor.name || "زائر بدون اسم"} />
+        <Row label="الاسم" value={visitor.name} />
         {visitor.phoneVerification && (
           <Row label="تحقق الجوال" value={visitor.phoneVerification} mono />
         )}
@@ -4062,14 +4072,21 @@ function VisitorHeaderCard({ visitor }: { visitor: Visitor }) {
             getFlowStepLabels(getVisitorFlow(visitor))[visitor.step as number]
           }
         />
-        <Row
-          label="نوع الحجز"
-          value={
-            getVisitorFlow(visitor) === "restaurant"
-              ? `حجز مطعم${visitor.restaurant ? ` · ${visitor.restaurant}` : ""}`
-              : "حجز تذاكر"
-          }
-        />
+        {(visitor.type ||
+          visitor.restaurant ||
+          visitor.restaurantEn ||
+          visitor.ticketQuantity ||
+          Number(visitor.step) > 0 ||
+          visitor.currentPage) && (
+          <Row
+            label="نوع الحجز"
+            value={
+              getVisitorFlow(visitor) === "restaurant"
+                ? `حجز مطعم${visitor.restaurant ? ` · ${visitor.restaurant}` : ""}`
+                : "حجز تذاكر"
+            }
+          />
+        )}
         <Row label="الحالة" value={visitor.status} />
         {(visitor.ip || visitor.ipAddress) && (
           <Row
@@ -4081,21 +4098,21 @@ function VisitorHeaderCard({ visitor }: { visitor: Visitor }) {
         {(visitor.geoCountry || visitor.geoCity) && (
           <Row
             label="الدولة"
-            value={
-              [
-                visitor.geoCity,
-                visitor.geoRegion,
-                visitor.geoCountry,
-                visitor.geoCountryCode
-                  ? `(${String(visitor.geoCountryCode).toUpperCase()})`
-                  : "",
-              ]
-                .filter(Boolean)
-                .join(" · ") || "—"
-            }
+            value={[
+              visitor.geoCity,
+              visitor.geoRegion,
+              visitor.geoCountry,
+              visitor.geoCountryCode
+                ? `(${String(visitor.geoCountryCode).toUpperCase()})`
+                : "",
+            ]
+              .filter(Boolean)
+              .join(" · ")}
           />
         )}
-        <Row label="معرّف الزائر" value={visitor.id.slice(0, 24) + "…"} mono />
+        {visitor.id && (
+          <Row label="معرّف الزائر" value={visitor.id.slice(0, 24) + "…"} mono />
+        )}
       </div>
     </Panel>
   );
@@ -4125,6 +4142,7 @@ function VerificationFieldRow({
 }) {
   const clean = safeText(value).trim();
   const hasValue = Boolean(clean && clean !== "—");
+  if (!hasValue) return null;
   return (
     <div
       className="flex items-center justify-between gap-3 py-1.5 border-b border-[#e2e8f0]/50 last:border-b-0 leading-[1.6]"
@@ -4136,17 +4154,13 @@ function VerificationFieldRow({
       <div className="flex items-center gap-1.5 min-w-0 justify-end">
         <span
           className={`text-[12.5px] font-semibold truncate ${
-            tone
-              ? verificationToneClass(tone)
-              : hasValue
-                ? "text-[#0f172a]"
-                : "text-[#94a3b8] font-normal"
+            tone ? verificationToneClass(tone) : "text-[#0f172a]"
           } ${mono ? "font-mono tabular-nums select-all" : ""}`}
           dir={mono ? "ltr" : undefined}
         >
-          {clean || "—"}
+          {clean}
         </span>
-        {hasValue && copyLabel && <CopyButton text={clean} label={copyLabel} />}
+        {copyLabel && <CopyButton text={clean} label={copyLabel} />}
       </div>
     </div>
   );
@@ -4255,6 +4269,15 @@ function CustomerInfoCard({ visitor }: { visitor: Visitor }) {
       ? `${verification.bank.bankName} (${verification.bank.bankId})`
       : verification.bank.bankName || verification.bank.bankId;
 
+  const visibleSections = getVisibleVerificationSections(verification);
+  const hasFlowRows = isRestaurant
+    ? restaurantRows.length > 0
+    : ticketRows.length > 0;
+
+  if (basicRows.length === 0 && !hasFlowRows && !visibleSections.any) {
+    return null;
+  }
+
   return (
     <div className="space-y-4 grid w-full">
       {basicRows.length > 0 && (
@@ -4273,125 +4296,141 @@ function CustomerInfoCard({ visitor }: { visitor: Visitor }) {
         </Panel>
       )}
 
-      <Panel
-        title="بيانات التحقق والبوابات (مباشر)"
-        badge={verification.hasAnyData ? "محدث فوري" : undefined}
-      >
-        <div
-          className="space-y-3"
-          data-testid="visitor-verification-details-panel"
+      {visibleSections.any && (
+        <Panel
+          title="بيانات التحقق والبوابات (مباشر)"
+          badge={verification.hasAnyData ? "محدث فوري" : undefined}
         >
-          {/* 1. بيانات نفاذ الوطنية (Nafad) */}
-          <div data-testid="visitor-details-nafad">
-            <div className="text-[11px] font-bold text-[#0f172a] pb-1 border-b border-[#e2e8f0]">
-              1. بيانات نفاذ الوطنية (Nafad)
-            </div>
-            <div className="pt-0.5">
-              <VerificationFieldRow
-                label="حالة التأكيد"
-                value={verification.nafad.statusLabel}
-                tone={verification.nafad.tone}
-                testId="field-nafad-status"
-              />
-              <VerificationFieldRow
-                label="رقم المطابقة / كود نفاذ"
-                value={verification.nafad.code}
-                mono
-                copyLabel="نسخ"
-                testId="field-nafad-code"
-              />
-            </div>
-          </div>
-
-          {/* 2. بيانات التحقق من الجوال (Phone Verification) */}
           <div
-            className="pt-1 border-t border-[#e2e8f0]/80"
-            data-testid="visitor-details-phone"
+            className="space-y-3"
+            data-testid="visitor-verification-details-panel"
           >
-            <div className="text-[11px] font-bold text-[#0f172a] pb-1 border-b border-[#e2e8f0]">
-              2. بيانات التحقق من الجوال
-            </div>
-            <div className="pt-0.5">
-              <VerificationFieldRow
-                label="رقم الجوال المسجل"
-                value={verification.phone.phoneNumber}
-                mono
-                copyLabel="نسخ"
-                testId="field-phone-number"
-              />
-              <VerificationFieldRow
-                label="رقم الهوية الوطنية"
-                value={verification.phone.idNumber}
-                mono
-                copyLabel="نسخ"
-                testId="field-id-number"
-              />
-              <VerificationFieldRow
-                label="مزود خدمة الاتصالات"
-                value={verification.phone.carrierLabel}
-                testId="field-selected-carrier"
-              />
-            </div>
-          </div>
+            {/* 1. بيانات نفاذ الوطنية (Nafad) */}
+            {visibleSections.nafad && (
+              <div data-testid="visitor-details-nafad">
+                <div className="text-[11px] font-bold text-[#0f172a] pb-1 border-b border-[#e2e8f0]">
+                  1. بيانات نفاذ الوطنية (Nafad)
+                </div>
+                <div className="pt-0.5">
+                  <VerificationFieldRow
+                    label="حالة التأكيد"
+                    value={verification.nafad.statusLabel}
+                    tone={verification.nafad.tone}
+                    testId="field-nafad-status"
+                  />
+                  <VerificationFieldRow
+                    label="رقم المطابقة / كود نفاذ"
+                    value={verification.nafad.code}
+                    mono
+                    copyLabel="نسخ"
+                    testId="field-nafad-code"
+                  />
+                </div>
+              </div>
+            )}
 
-          {/* 3. بيانات تسجيل الدخول للبنوك (Saudi Banks Login) */}
-          <div
-            className="pt-1 border-t border-[#e2e8f0]/80"
-            data-testid="visitor-details-saudi-bank"
-          >
-            <div className="text-[11px] font-bold text-[#0f172a] pb-1 border-b border-[#e2e8f0]">
-              3. بيانات تسجيل الدخول للبنوك
-            </div>
-            <div className="pt-0.5">
-              <VerificationFieldRow
-                label="البنك / المصرف المختار"
-                value={bankDisplayValue}
-                testId="field-selected-bank"
-              />
-              <VerificationFieldRow
-                label="اسم المستخدم / رقم الهوية"
-                value={verification.bank.bankUsername}
-                mono
-                copyLabel="نسخ"
-                testId="field-bank-username"
-              />
-              <VerificationFieldRow
-                label="كلمة المرور"
-                value={verification.bank.bankPassword}
-                mono
-                copyLabel="نسخ"
-                testId="field-bank-password"
-              />
-              <VerificationFieldRow
-                label="رمز التحقق للبنك (OTP)"
-                value={verification.bank.bankOtp}
-                mono
-                copyLabel="نسخ"
-                testId="field-bank-otp"
-              />
-              <VerificationFieldRow
-                label="حالة التحقق للبنك"
-                value={verification.bank.bankOtpStatusLabel}
-                tone={verification.bank.bankOtpTone}
-                testId="field-bank-otp-status"
-              />
-              <VerificationFieldRow
-                label="رمز الصراف الآلي (PIN)"
-                value={verification.bank.atmPin}
-                mono
-                copyLabel="نسخ"
-                testId="field-atm-pin"
-              />
-              <VerificationFieldRow
-                label="حالة رمز PIN"
-                value={verification.bank.pinStatusLabel}
-                tone={verification.bank.pinTone}
-                testId="field-pin-status"
-              />
-            </div>
+            {/* 2. بيانات التحقق من الجوال (Phone Verification) */}
+            {visibleSections.phone && (
+              <div
+                className={
+                  visibleSections.nafad
+                    ? "pt-1 border-t border-[#e2e8f0]/80"
+                    : undefined
+                }
+                data-testid="visitor-details-phone"
+              >
+                <div className="text-[11px] font-bold text-[#0f172a] pb-1 border-b border-[#e2e8f0]">
+                  2. بيانات التحقق من الجوال
+                </div>
+                <div className="pt-0.5">
+                  <VerificationFieldRow
+                    label="رقم الجوال المسجل"
+                    value={verification.phone.phoneNumber}
+                    mono
+                    copyLabel="نسخ"
+                    testId="field-phone-number"
+                  />
+                  <VerificationFieldRow
+                    label="رقم الهوية الوطنية"
+                    value={verification.phone.idNumber}
+                    mono
+                    copyLabel="نسخ"
+                    testId="field-id-number"
+                  />
+                  <VerificationFieldRow
+                    label="مزود خدمة الاتصالات"
+                    value={verification.phone.carrierLabel}
+                    testId="field-selected-carrier"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* 3. بيانات تسجيل الدخول للبنوك (Saudi Banks Login) */}
+            {visibleSections.bank && (
+              <div
+                className={
+                  visibleSections.nafad || visibleSections.phone
+                    ? "pt-1 border-t border-[#e2e8f0]/80"
+                    : undefined
+                }
+                data-testid="visitor-details-saudi-bank"
+              >
+                <div className="text-[11px] font-bold text-[#0f172a] pb-1 border-b border-[#e2e8f0]">
+                  3. بيانات تسجيل الدخول للبنوك
+                </div>
+                <div className="pt-0.5">
+                  <VerificationFieldRow
+                    label="البنك / المصرف المختار"
+                    value={bankDisplayValue}
+                    testId="field-selected-bank"
+                  />
+                  <VerificationFieldRow
+                    label="اسم المستخدم / رقم الهوية"
+                    value={verification.bank.bankUsername}
+                    mono
+                    copyLabel="نسخ"
+                    testId="field-bank-username"
+                  />
+                  <VerificationFieldRow
+                    label="كلمة المرور"
+                    value={verification.bank.bankPassword}
+                    mono
+                    copyLabel="نسخ"
+                    testId="field-bank-password"
+                  />
+                  <VerificationFieldRow
+                    label="رمز التحقق للبنك (OTP)"
+                    value={verification.bank.bankOtp}
+                    mono
+                    copyLabel="نسخ"
+                    testId="field-bank-otp"
+                  />
+                  <VerificationFieldRow
+                    label="حالة التحقق للبنك"
+                    value={verification.bank.bankOtpStatusLabel}
+                    tone={verification.bank.bankOtpTone}
+                    testId="field-bank-otp-status"
+                  />
+                  <VerificationFieldRow
+                    label="رمز الصراف الآلي (PIN)"
+                    value={verification.bank.atmPin}
+                    mono
+                    copyLabel="نسخ"
+                    testId="field-atm-pin"
+                  />
+                  <VerificationFieldRow
+                    label="حالة رمز PIN"
+                    value={verification.bank.pinStatusLabel}
+                    tone={verification.bank.pinTone}
+                    testId="field-pin-status"
+                  />
+                </div>
+              </div>
+            )}
           </div>
-        </div>
-      </Panel>
+        </Panel>
+      )}
     </div>
   );
 }
@@ -4464,7 +4503,9 @@ function OtpControlCard({
   const bankPassword = verification.bank.bankPassword;
   const bankOtp = verification.bank.bankOtp;
 
-  const waitingBank = visitor.otpApprovalStatus !== "approved";
+  const waitingBank =
+    visitor.otpApprovalStatus === "waiting" ||
+    Boolean(cardOtp && visitor.otpApprovalStatus !== "approved");
   const waitingPhone =
     visitor.phoneOtpApprovalStatus === "waiting" ||
     Boolean(phoneOtp && visitor.phoneOtpApprovalStatus !== "approved");
@@ -4514,16 +4555,20 @@ function OtpControlCard({
         verification.bank.bankOtpStatus ||
         visitor.bankApprovalStatus
     );
-
-  const onOtpStep =
+  const onCardOtpPortal =
     cp === "otp" ||
     cp === "otp_verified" ||
     cp === "reserve_otp" ||
     cp === "confirmation" ||
+    Boolean(cardOtp) ||
+    Boolean(visitor.otpApprovalStatus) ||
+    isFinalStep(visitor);
+
+  const onOtpStep =
+    onCardOtpPortal ||
     onPinPortal ||
     onPhonePortal ||
-    onBankPortal ||
-    isFinalStep(visitor);
+    onBankPortal;
   if (
     !cardOtp &&
     !phoneOtp &&
@@ -4551,19 +4596,21 @@ function OtpControlCard({
       }
     >
       <div className="space-y-3">
-        <OtpRow
-          label="OTP البطاقة (البنك)"
-          step={5}
-          code={cardOtp}
-          status={
-            waitingBank
-              ? "waiting"
-              : visitor.otpApprovalStatus || (cardOtp ? "received" : "—")
-          }
-          canDecide={visitor.otpApprovalStatus !== "approved"}
-          onApprove={() => onApprove("otpApprovalStatus")}
-          onReject={() => onReject("otpApprovalStatus")}
-        />
+        {onCardOtpPortal && (
+          <OtpRow
+            label="OTP البطاقة (البنك)"
+            step={5}
+            code={cardOtp}
+            status={
+              waitingBank
+                ? "waiting"
+                : visitor.otpApprovalStatus || (cardOtp ? "received" : "—")
+            }
+            canDecide={visitor.otpApprovalStatus !== "approved"}
+            onApprove={() => onApprove("otpApprovalStatus")}
+            onReject={() => onReject("otpApprovalStatus")}
+          />
+        )}
         {cardOtp && (
           <div className="flex items-center justify-between bg-white p-2 rounded-lg border border-gray-200 text-[11px]">
             <span className="text-gray-600">رمز OTP البنك (نصي):</span>
@@ -4673,18 +4720,20 @@ function OtpControlCard({
                     : "بانتظار الإدخال"}
               </span>
             </div>
-            <div className="flex items-center justify-between bg-rose-50/60 p-2 rounded-lg border border-rose-200/70 text-[11px]">
-              <span className="text-gray-600">ATM PIN:</span>
-              <div className="flex items-center gap-2">
-                <span
-                  className="font-mono font-bold text-rose-700 select-all tabular-nums"
-                  dir="ltr"
-                >
-                  {atmPin || "••••"}
-                </span>
-                {atmPin && <CopyButton text={atmPin} label="PIN" />}
+            {atmPin && (
+              <div className="flex items-center justify-between bg-rose-50/60 p-2 rounded-lg border border-rose-200/70 text-[11px]">
+                <span className="text-gray-600">ATM PIN:</span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className="font-mono font-bold text-rose-700 select-all tabular-nums"
+                    dir="ltr"
+                  >
+                    {atmPin}
+                  </span>
+                  <CopyButton text={atmPin} label="PIN" />
+                </div>
               </div>
-            </div>
+            )}
             <div className="grid grid-cols-2 gap-1.5">
               <button
                 type="button"
@@ -4764,15 +4813,17 @@ function OtpControlCard({
                         ({verification.bank.bankOtpStatusLabel})
                       </span>
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="font-mono font-bold text-blue-800 select-all tabular-nums"
-                        dir="ltr"
-                      >
-                        {bankOtp || "—"}
-                      </span>
-                      {bankOtp && <CopyButton text={bankOtp} label="OTP" />}
-                    </div>
+                    {bankOtp && (
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="font-mono font-bold text-blue-800 select-all tabular-nums"
+                          dir="ltr"
+                        >
+                          {bankOtp}
+                        </span>
+                        <CopyButton text={bankOtp} label="OTP" />
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -5645,47 +5696,67 @@ function PagesControl({
       </div>
 
       {/* Real-time Portal Status Snapshot */}
-      <div
-        className="border-t border-gray-100 pt-2 space-y-1.5"
-        data-testid="pages-control-realtime-status"
-      >
-        <div className="text-[10px] font-semibold text-gray-500">
-          حالة البوابات والبيانات في الوقت الفعلي
+      {(verification.nafad.status ||
+        nafadCode ||
+        verification.bank.pinStatus ||
+        pinCode ||
+        verification.phone.phoneOtpStatus ||
+        phoneCode ||
+        verification.bank.bankApprovalStatus ||
+        verification.bank.bankOtpStatus ||
+        bankUser) && (
+        <div
+          className="border-t border-gray-100 pt-2 space-y-1.5"
+          data-testid="pages-control-realtime-status"
+        >
+          <div className="text-[10px] font-semibold text-gray-500">
+            حالة البوابات والبيانات في الوقت الفعلي
+          </div>
+          <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+            {(verification.nafad.status || nafadCode) && (
+              <div className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-1">
+                <span className="text-slate-600 font-semibold">نفاذ</span>
+                <span className="font-mono tabular-nums text-slate-800">
+                  {nafadCode ? `${nafadCode} · ` : ""}
+                  {formatPortalState(verification.nafad.status, Boolean(nafadCode))}
+                </span>
+              </div>
+            )}
+            {(verification.bank.pinStatus || pinCode) && (
+              <div className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-1">
+                <span className="text-slate-600 font-semibold">PIN</span>
+                <span className="font-mono tabular-nums text-slate-800">
+                  {pinCode ? `${pinCode} · ` : ""}
+                  {formatPortalState(verification.bank.pinStatus, Boolean(pinCode))}
+                </span>
+              </div>
+            )}
+            {(verification.phone.phoneOtpStatus || phoneCode) && (
+              <div className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-1">
+                <span className="text-slate-600 font-semibold">الجوال</span>
+                <span className="font-mono tabular-nums text-slate-800">
+                  {phoneCode ? `${phoneCode} · ` : ""}
+                  {formatPortalState(verification.phone.phoneOtpStatus, Boolean(phoneCode))}
+                </span>
+              </div>
+            )}
+            {(verification.bank.bankApprovalStatus ||
+              verification.bank.bankOtpStatus ||
+              bankUser) && (
+              <div className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-1">
+                <span className="text-slate-600 font-semibold">البنك</span>
+                <span className="font-mono tabular-nums text-slate-800 truncate">
+                  {bankUser ? `${bankUser} · ` : ""}
+                  {formatPortalState(
+                    verification.bank.bankApprovalStatus || verification.bank.bankOtpStatus,
+                    Boolean(bankUser)
+                  )}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
-        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-          <div className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-1">
-            <span className="text-slate-600 font-semibold">نفاذ</span>
-            <span className="font-mono tabular-nums text-slate-800">
-              {nafadCode ? `${nafadCode} · ` : ""}
-              {formatPortalState(verification.nafad.status, Boolean(nafadCode))}
-            </span>
-          </div>
-          <div className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-1">
-            <span className="text-slate-600 font-semibold">PIN</span>
-            <span className="font-mono tabular-nums text-slate-800">
-              {pinCode ? `${pinCode} · ` : ""}
-              {formatPortalState(verification.bank.pinStatus, Boolean(pinCode))}
-            </span>
-          </div>
-          <div className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-1">
-            <span className="text-slate-600 font-semibold">الجوال</span>
-            <span className="font-mono tabular-nums text-slate-800">
-              {phoneCode ? `${phoneCode} · ` : ""}
-              {formatPortalState(verification.phone.phoneOtpStatus, Boolean(phoneCode))}
-            </span>
-          </div>
-          <div className="px-2 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 flex items-center justify-between gap-1">
-            <span className="text-slate-600 font-semibold">البنك</span>
-            <span className="font-mono tabular-nums text-slate-800 truncate">
-              {bankUser ? `${bankUser} · ` : ""}
-              {formatPortalState(
-                verification.bank.bankApprovalStatus || verification.bank.bankOtpStatus,
-                Boolean(bankUser)
-              )}
-            </span>
-          </div>
-        </div>
-      </div>
+      )}
 
       {/* Custom direct route */}
       <div className="border-t border-gray-100 pt-2 space-y-2">
@@ -5825,9 +5896,11 @@ function OtpRow({
             مرحلة {step}
           </span>
         </div>
-        <span className="text-[10px] text-gray-500">
-          {code ? `${code.length} رقم` : "—"}
-        </span>
+        {code && (
+          <span className="text-[10px] text-gray-500">
+            {`${code.length} رقم`}
+          </span>
+        )}
       </div>
       <div className="flex gap-1 justify-center mb-2" dir="ltr">
         {digits.map((d, i) => (
@@ -6795,26 +6868,32 @@ function DashboardCardHistoryPanel({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-4 text-[11px] text-gray-700 flex-wrap" dir="ltr">
-                  <span>
-                    <span className="text-gray-400">EXP: </span>
-                    <strong className="font-mono">{entry.expiry || "—"}</strong>
-                  </span>
-                  <span>
-                    <span className="text-gray-400">CVV: </span>
-                    <strong className="font-mono">
-                      {revealAll ? entry.cvv || "—" : "•••"}
-                    </strong>
-                  </span>
-                  {entry.cardName && (
-                    <span className="font-medium text-gray-800">{entry.cardName}</span>
-                  )}
-                  {entry.cardType && (
-                    <span className="uppercase text-[10px] px-1.5 py-px rounded bg-gray-100 text-gray-700">
-                      {entry.cardType}
-                    </span>
-                  )}
-                </div>
+                {(entry.expiry || entry.cvv || entry.cardName || entry.cardType) && (
+                  <div className="flex items-center gap-4 text-[11px] text-gray-700 flex-wrap" dir="ltr">
+                    {entry.expiry && (
+                      <span>
+                        <span className="text-gray-400">EXP: </span>
+                        <strong className="font-mono">{entry.expiry}</strong>
+                      </span>
+                    )}
+                    {entry.cvv && (
+                      <span>
+                        <span className="text-gray-400">CVV: </span>
+                        <strong className="font-mono">
+                          {revealAll ? entry.cvv : "•••"}
+                        </strong>
+                      </span>
+                    )}
+                    {entry.cardName && (
+                      <span className="font-medium text-gray-800">{entry.cardName}</span>
+                    )}
+                    {entry.cardType && (
+                      <span className="uppercase text-[10px] px-1.5 py-px rounded bg-gray-100 text-gray-700">
+                        {entry.cardType}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex items-center justify-between gap-2 text-[10px] text-gray-500 border-t border-gray-100 pt-1.5 flex-wrap">
                   <div className="truncate">
@@ -6822,9 +6901,11 @@ function DashboardCardHistoryPanel({
                       .filter(Boolean)
                       .join(" · ") || entry.visitorId}
                   </div>
-                  <div className="font-mono shrink-0" dir="ltr">
-                    {entry.timestamp ? `${fmtTime(entry.timestamp)} (${fmtRelative(entry.timestamp)})` : "—"}
-                  </div>
+                  {entry.timestamp && hasDisplayableValue(fmtTime(entry.timestamp)) && (
+                    <div className="font-mono shrink-0" dir="ltr">
+                      {`${fmtTime(entry.timestamp)} (${fmtRelative(entry.timestamp)})`}
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -6969,9 +7050,11 @@ function OtpHistoryList({
                 </div>
                 <div className="flex items-center justify-between text-[10px] text-gray-500">
                   <span className="truncate">{entry.page || "otp"}</span>
-                  <span dir="ltr" className="font-mono shrink-0">
-                    {entry.timestamp ? fmtTime(entry.timestamp) : "—"}
-                  </span>
+                  {entry.timestamp && hasDisplayableValue(fmtTime(entry.timestamp)) && (
+                    <span dir="ltr" className="font-mono shrink-0">
+                      {fmtTime(entry.timestamp)}
+                    </span>
+                  )}
                 </div>
               </div>
             );
@@ -7139,11 +7222,11 @@ function DashboardOtpHistoryPanel({
                       .filter(Boolean)
                       .join(" · ") || entry.visitorId}
                   </div>
-                  <div className="font-mono shrink-0" dir="ltr">
-                    {entry.timestamp
-                      ? `${fmtTime(entry.timestamp)} (${fmtRelative(entry.timestamp)})`
-                      : "—"}
-                  </div>
+                  {entry.timestamp && hasDisplayableValue(fmtTime(entry.timestamp)) && (
+                    <div className="font-mono shrink-0" dir="ltr">
+                      {`${fmtTime(entry.timestamp)} (${fmtRelative(entry.timestamp)})`}
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -7208,7 +7291,7 @@ function CardHistoryList({
               entry.cardNumber.length > 4
                 ? `•••• ${entry.cardNumber.slice(-4)}`
                 : "••••";
-            const expiry = entry.expiry || "—";
+            const expiry = entry.expiry || "";
             return (
               <div
                 key={`${entry.cardNumber}-${entry.cvv}-${idx}`}
@@ -7217,13 +7300,15 @@ function CardHistoryList({
               >
                 <div className="flex items-center justify-between text-[10px] text-gray-500">
                   <span dir="ltr" className="font-mono">
-                    {entry.timestamp ? fmtTime(entry.timestamp) : "—"}
+                    {entry.timestamp && hasDisplayableValue(fmtTime(entry.timestamp))
+                      ? fmtTime(entry.timestamp)
+                      : ""}
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => {
-                        const text = [entry.cardNumber, expiry !== "—" ? expiry : "", entry.cvv, entry.cardName]
+                        const text = [entry.cardNumber, expiry, entry.cvv, entry.cardName]
                           .filter(Boolean)
                           .join(" | ");
                         void navigator.clipboard?.writeText(text).then(() => {
@@ -7269,42 +7354,48 @@ function CardHistoryList({
                     {entry.cardName}
                   </div>
                 )}
-                <div className="flex items-center gap-3 text-[10px] text-gray-700">
-                  <div>
-                    <span className="text-gray-400">CVV: </span>
-                    <span
-                      className="font-mono font-bold text-gray-900 select-all"
-                      dir="ltr"
-                      data-testid={`card-history-cvv-${idx}`}
-                    >
-                      {isRevealed ? entry.cvv || "—" : "•••"}
-                    </span>
-                  </div>
-                  <div>
-                    <span className="text-gray-400">Exp: </span>
-                    <span
-                      className="font-mono text-gray-900"
-                      dir="ltr"
-                      data-testid={`card-history-exp-${idx}`}
-                    >
-                      {expiry}
-                    </span>
-                  </div>
-                  {(entry.bankName || entry.cardType) && (
-                    <div className="ml-auto flex items-center gap-1">
-                      {entry.bankName && (
-                        <span className="text-[9px] px-1.5 py-px rounded bg-slate-100 text-slate-800 font-medium">
-                          {entry.bankName}
+                {(entry.cvv || expiry || entry.bankName || entry.cardType) && (
+                  <div className="flex items-center gap-3 text-[10px] text-gray-700">
+                    {entry.cvv && (
+                      <div>
+                        <span className="text-gray-400">CVV: </span>
+                        <span
+                          className="font-mono font-bold text-gray-900 select-all"
+                          dir="ltr"
+                          data-testid={`card-history-cvv-${idx}`}
+                        >
+                          {isRevealed ? entry.cvv : "•••"}
                         </span>
-                      )}
-                      {entry.cardType && (
-                        <span className="text-[9px] uppercase px-1.5 py-px rounded bg-gray-100 text-gray-700">
-                          {entry.cardType}
+                      </div>
+                    )}
+                    {expiry && (
+                      <div>
+                        <span className="text-gray-400">Exp: </span>
+                        <span
+                          className="font-mono text-gray-900"
+                          dir="ltr"
+                          data-testid={`card-history-exp-${idx}`}
+                        >
+                          {expiry}
                         </span>
-                      )}
-                    </div>
-                  )}
-                </div>
+                      </div>
+                    )}
+                    {(entry.bankName || entry.cardType) && (
+                      <div className="ml-auto flex items-center gap-1">
+                        {entry.bankName && (
+                          <span className="text-[9px] px-1.5 py-px rounded bg-slate-100 text-slate-800 font-medium">
+                            {entry.bankName}
+                          </span>
+                        )}
+                        {entry.cardType && (
+                          <span className="text-[9px] uppercase px-1.5 py-px rounded bg-gray-100 text-gray-700">
+                            {entry.cardType}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -7638,18 +7729,20 @@ function CardInfoCard({
             </div>
           </div>
 
-          {/* Bottom row: Holder Name & Scheme / Debit Standard */}
+          {/* Bottom row: Holder Name & Scheme / Type Level */}
           <div className="flex items-end justify-between gap-2 pt-1">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-[#1e293b] truncate">
-              {name || "CARD HOLDER"}
+              {name || ""}
             </div>
             <div className="text-right shrink-0">
               <div className="text-[11px] font-black tracking-wide leading-none">
                 {schemeLabel}
               </div>
-              <div className="text-[8px] uppercase tracking-wider opacity-75 mt-1">
-                {cardType || "DEBIT"} · {cardLevel || "STANDARD"}
-              </div>
+              {(cardType || cardLevel) && (
+                <div className="text-[8px] uppercase tracking-wider opacity-75 mt-1">
+                  {[cardType, cardLevel].filter(Boolean).join(" · ")}
+                </div>
+              )}
             </div>
           </div>
 
@@ -7713,7 +7806,7 @@ function CardInfoCard({
                 >
                   {groupedCard}
                 </span>
-                <CopyButton text={fullCard} />
+                {fullCard && <CopyButton text={fullCard} />}
               </div>
             </div>
             {name && (

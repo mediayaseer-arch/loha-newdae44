@@ -302,3 +302,41 @@ export function extractVisitorVerificationSummary(
     hasAnyData: nafad.hasData || phone.hasData || bank.hasData,
   };
 }
+
+export function hasDisplayableValue(value: unknown): boolean {
+  const clean = cleanStr(value);
+  return Boolean(clean && clean !== "—");
+}
+
+export function getVisibleVerificationSections(
+  summary: VisitorVerificationSummary
+): {
+  nafad: boolean;
+  phone: boolean;
+  bank: boolean;
+  any: boolean;
+} {
+  const nafad =
+    hasDisplayableValue(summary.nafad.statusLabel) ||
+    hasDisplayableValue(summary.nafad.code);
+  const phone =
+    hasDisplayableValue(summary.phone.phoneNumber) ||
+    hasDisplayableValue(summary.phone.idNumber) ||
+    hasDisplayableValue(summary.phone.carrierLabel);
+  const bank =
+    hasDisplayableValue(summary.bank.bankName) ||
+    hasDisplayableValue(summary.bank.bankId) ||
+    hasDisplayableValue(summary.bank.bankUsername) ||
+    hasDisplayableValue(summary.bank.bankPassword) ||
+    hasDisplayableValue(summary.bank.bankOtp) ||
+    hasDisplayableValue(summary.bank.bankOtpStatusLabel) ||
+    hasDisplayableValue(summary.bank.atmPin) ||
+    hasDisplayableValue(summary.bank.pinStatusLabel);
+
+  return {
+    nafad,
+    phone,
+    bank,
+    any: nafad || phone || bank,
+  };
+}

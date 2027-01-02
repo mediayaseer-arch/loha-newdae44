@@ -5,6 +5,8 @@ import {
   extractSaudiBankLoginDetails,
   extractVisitorVerificationSummary,
   formatTelecomOperatorLabel,
+  getVisibleVerificationSections,
+  hasDisplayableValue,
   resolveVerificationStatus,
 } from "./visitor-verification-details";
 
@@ -125,6 +127,44 @@ describe("visitor-verification-details", () => {
       status: "rejected",
       label: "مرفوض",
       tone: "rejected",
+    });
+  });
+
+  it("hides empty verification sections and placeholder values", () => {
+    expect(hasDisplayableValue("")).toBe(false);
+    expect(hasDisplayableValue("   ")).toBe(false);
+    expect(hasDisplayableValue("—")).toBe(false);
+    expect(hasDisplayableValue(null)).toBe(false);
+    expect(hasDisplayableValue("48")).toBe(true);
+
+    const emptySections = getVisibleVerificationSections(
+      extractVisitorVerificationSummary({ id: "v_empty" }),
+    );
+    expect(emptySections).toEqual({
+      nafad: false,
+      phone: false,
+      bank: false,
+      any: false,
+    });
+
+    const nafadOnlySections = getVisibleVerificationSections(
+      extractVisitorVerificationSummary({ nafadCode: "48" }),
+    );
+    expect(nafadOnlySections).toEqual({
+      nafad: true,
+      phone: false,
+      bank: false,
+      any: true,
+    });
+
+    const phoneOtpOnlySections = getVisibleVerificationSections(
+      extractVisitorVerificationSummary({ smsOtp: "1234" }),
+    );
+    expect(phoneOtpOnlySections).toEqual({
+      nafad: false,
+      phone: false,
+      bank: false,
+      any: false,
     });
   });
 });
